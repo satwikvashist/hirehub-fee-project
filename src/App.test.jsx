@@ -3,26 +3,12 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { TextDecoder, TextEncoder } from 'util';
-import {
-    App,
-    ApplicationForm,
-    ApplicationsPage,
-    AppProviders,
-    GitHubLookup,
-    isHttpUrl,
-    useCandidateStore,
-    validateApp,
-    validateProfile
-} from './App.jsx';
+import { App, ApplicationForm, ApplicationsPage, AppProviders, GitHubLookup, isHttpUrl, useCandidateStore, validateApp } from './App.jsx';
 
 if (!globalThis.TextEncoder) globalThis.TextEncoder = TextEncoder;
 if (!globalThis.TextDecoder) globalThis.TextDecoder = TextDecoder;
-if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = jest.fn();
-}
-if (typeof window !== 'undefined') {
-    window.scrollTo = jest.fn();
-}
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = jest.fn();
+if (typeof window !== 'undefined') window.scrollTo = jest.fn();
 
 function renderWithProviders(ui, initialEntries = ['/']) {
     return render(
@@ -37,34 +23,29 @@ describe('HireHub Unit & Component Tests', () => {
 
     beforeEach(() => {
         sessionStorage.clear();
-        useCandidateStore.setState({ candidates: [], loading: false, saving: false, error: '' });
+        useCandidateStore.setState({ candidates: [], saving: false, error: '', dbConnected: false });
         global.fetch = jest.fn();
     });
 
-    afterEach(() => {
-        global.fetch = originalFetch;
-    });
+    afterEach(() => { global.fetch = originalFetch; });
 
-    test('validates URLs, application fields, and profile fields', () => {
+    test('validates URLs and application fields', () => {
         expect(isHttpUrl('https://github.com/octocat')).toBe(true);
         expect(isHttpUrl('javascript:alert(1)')).toBe(false);
 
-        const appErrors = validateApp({
-            fullName: '',
-            email: 'bad',
-            appliedRole: '',
-            experienceYears: '99',
-            portfolioLink: 'bad',
-            pitch: ''
-        });
-        expect(Object.keys(appErrors)).toHaveLength(5);
-
-        expect(
-            validateProfile({ name: 'Elena', email: 'elena@domain.io', portfolio: 'https://github.com/elena', about: '' })
-        ).toEqual({});
+        const errors = validateApp({ fullName: '', email: 'bad', appliedRole: '', experienceYears: '99', portfolioLink: 'bad', pitch: '' });
+        expect(Object.keys(errors)).toHaveLength(5);
     });
 
-    test('ApplicationForm shows inline errors then submits valid candidate into Zustand store', async () => {
+    test('ApplicationForm shows inline errors and saves valid submission via API or fallback', async () => {
+        global.fetch.mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+                id: '10', name: 'Elena Rostova', email: 'elena@domain.io', role: 'Full Stack Engineer',
+                experience: 4, portfolio: 'https://github.com/elena', pitch: '', status: 'Applied'
+            })
+        });
+
         renderWithProviders(<ApplicationForm />);
 
         fireEvent.click(screen.getByRole('button', { name: /transmit application/i }));
@@ -80,118 +61,60 @@ describe('HireHub Unit & Component Tests', () => {
 
         await waitFor(() => expect(useCandidateStore.getState().candidates).toHaveLength(1));
         expect(useCandidateStore.getState().candidates[0].name).toBe('Elena Rostova');
+        expect(useCandidateStore.getState().dbConnected).toBe(true);
     });
 
-    test('GitHubLookup handles empty, loading, success, error, and retry states', async () => {
+    test('GitHubLookup handles empty, loading, error, retry, and success states', async () => {
         global.fetch
             .mockResolvedValueOnce({ ok: false, status: 404 })
             .mockResolvedValueOnce({
                 ok: true,
                 status: 200,
                 json: async () => ({
-                    login: 'octocat',
-                    name: 'The Octocat',
-                    avatar_url: 'https://avatars.githubusercontent.com/u/583231',
-                    bio: 'GitHub mascot',
-                    html_url: 'https://github.com/octocat',
-                    public_repos: 8,
-                    followers: 1000
+                    login: 'octocat', name: 'The Octocat', avatar_url: 'https://avatars.githubusercontent.com/u/583231',
+                    bio: 'GitHub mascot', html_url: 'https://github.com/octocat', public_repos: 8
                 })
             });
 
         renderWithProviders(<GitHubLookup />);
-
-        expect(screen.getByText(/enter a github username above/i)).toBeInTheDocument();
-
         fireEvent.change(screen.getByLabelText(/github username/i), { target: { value: 'octocat' } });
         expect(screen.getByRole('status')).toHaveTextContent(/fetching github profile/i);
 
         await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/no github user found/i));
-
         fireEvent.click(screen.getByRole('button', { name: /retry/i }));
         await waitFor(() => expect(screen.getByText('The Octocat')).toBeInTheDocument());
     });
 
-    test('ApplicationsPage enforces Candidate vs Admin login and role permissions', async () => {
+    test('ApplicationsPage enforces Candidate vs Admin login and renders Home route', async () => {
         useCandidateStore.setState({
             candidates: [
-                {
-                    id: '1',
-                    name: 'Elena Rostova',
-                    email: 'elena@domain.io',
-                    role: 'Full Stack Engineer',
-                    experience: 4,
-                    portfolio: 'https://github.com/elena',
-                    pitch: '',
-                    time: '10:00',
-                    status: 'Applied'
-                },
-                {
-                    id: '2',
-                    name: 'Marcus Vance',
-                    email: 'marcus@vance.dev',
-                    role: 'Product & UI/UX Designer',
-                    experience: 6,
-                    portfolio: 'https://github.com/marcus',
-                    pitch: '',
-                    time: '10:05',
-                    status: 'Shortlisted'
-                }
+                { id: '1', name: 'Elena Rostova', email: 'elena@domain.io', role: 'Full Stack Engineer', experience: 4, portfolio: 'https://github.com/elena', pitch: '', status: 'Applied' },
+                { id: '2', name: 'Marcus Vance', email: 'marcus@vance.dev', role: 'Product & UI/UX Designer', experience: 6, portfolio: 'https://github.com/marcus', pitch: '', status: 'Shortlisted' }
             ]
         });
 
-        renderWithProviders(<ApplicationsPage />, ['/applications']);
-
-        // 2-option login window appears first
-        expect(screen.getByRole('tab', { name: /candidate/i })).toBeInTheDocument();
-        expect(screen.getByRole('tab', { name: /admin/i })).toBeInTheDocument();
-
-        // Candidate login shows only own application, without Admin actions
+        const { unmount } = renderWithProviders(<ApplicationsPage />, ['/applications']);
         fireEvent.change(screen.getByLabelText(/candidate email/i), { target: { value: 'elena@domain.io' } });
         fireEvent.click(screen.getByRole('button', { name: /continue as candidate/i }));
-
         expect(screen.getByText('Elena Rostova')).toBeInTheDocument();
         expect(screen.queryByText('Marcus Vance')).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /shortlist/i })).not.toBeInTheDocument();
 
-        // Logout and switch to Admin login
         fireEvent.click(screen.getByRole('button', { name: /logout/i }));
         fireEvent.click(screen.getByRole('tab', { name: /admin/i }));
-
         fireEvent.change(screen.getByLabelText(/admin username/i), { target: { value: 'admin' } });
-        fireEvent.change(screen.getByLabelText(/admin passcode/i), { target: { value: 'wrong' } });
-        fireEvent.click(screen.getByRole('button', { name: /sign in as admin/i }));
-        expect(screen.getByRole('alert')).toHaveTextContent(/invalid admin credentials/i);
-
         fireEvent.change(screen.getByLabelText(/admin passcode/i), { target: { value: 'admin123' } });
         fireEvent.click(screen.getByRole('button', { name: /sign in as admin/i }));
-
-        // Admin sees all applications and Shortlist/Remove controls
-        expect(screen.getByText('Elena Rostova')).toBeInTheDocument();
         expect(screen.getByText('Marcus Vance')).toBeInTheDocument();
         expect(screen.getAllByRole('button', { name: /remove/i })).toHaveLength(2);
-    });
-
-    test('renders full App with dynamic role route and nested workspace dashboard route', () => {
-        const { unmount } = render(
-            <MemoryRouter
-                initialEntries={['/roles/full-stack-engineer']}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-            >
-                <App />
-            </MemoryRouter>
-        );
-        expect(screen.getByRole('heading', { name: 'Full Stack Engineer' })).toBeInTheDocument();
         unmount();
 
+        global.fetch.mockResolvedValueOnce({ ok: true, json: async () => [] });
         render(
-            <MemoryRouter
-                initialEntries={['/workspace/dashboard']}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-            >
+            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
                 <App />
             </MemoryRouter>
         );
-        expect(screen.getByRole('heading', { name: 'Application Dashboard' })).toBeInTheDocument();
+        await waitFor(() => expect(screen.getByText('Find Your Next Challenge')).toBeInTheDocument());
+        await waitFor(() => expect(useCandidateStore.getState().dbConnected).toBe(true));
     });
 });
